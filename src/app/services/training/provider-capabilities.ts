@@ -47,7 +47,9 @@ export type ProviderCapability =
   | 'layerOffloading' // layerOffloadPercent
   | 'firstStepSample' // sampleFirstStep
   | 'sampleGuidance' // guidanceScale
-  | 'stepsPacing'; // steps duration mode + step-cadence save/sample units
+  | 'stepsPacing'
+  | 'timestepType'
+  | 'networkDropout'; // steps duration mode + step-cadence save/sample units
 
 /**
  * Capabilities shared by every sd-scripts-lineage backend (kohya today,
@@ -69,6 +71,8 @@ const SD_SCRIPTS_FAMILY: readonly ProviderCapability[] = [
   'datasetShapePreview',
   'sampleGuidance',
   'stepsPacing',
+  'timestepType',
+  'networkDropout',
 ];
 
 /**
@@ -109,6 +113,8 @@ const CAPABILITY_SET: Record<ProviderCapability, true> = {
   firstStepSample: true,
   sampleGuidance: true,
   stepsPacing: true,
+  timestepType: true,
+  networkDropout: true,
 };
 
 const ALL_CAPABILITIES = Object.keys(CAPABILITY_SET) as ProviderCapability[];
@@ -132,20 +138,22 @@ const PROVIDER_CAPABILITIES: Record<
   // flow-matching), latentCacheToggle (caching is mandatory and external),
   // verticalFlip (no such augmentation).
   musubi: new Set([...SD_SCRIPTS_FAMILY, 'blockSwap', 'quantization']),
-  // Fizgig (experimental, Krea 2 only) speaks the sd-scripts grammar but is
+  // Fizgig (experimental: Krea 2, Anima) speaks the sd-scripts grammar but is
   // its own trainer, so it starts from an explicit list rather than the
   // family set. Deliberately absent vs musubi: saveFormat (bf16 hardcoded),
   // gradientCheckpointingToggle (always on), scaleWeightNorms /
-  // networkExtraArgs (no such flags), discreteFlowShift (Krea 2 derives its
-  // shift from the image-token count), sampleGuidance (previews render through
-  // the step-distilled Turbo LoRA with CFG off — its --sample_cfg_scale only
-  // means anything paired with a negative prompt, and the form's value
-  // describes RAW-model CFG). Present beyond musubi: networkTypeSelect
+  // networkExtraArgs (no such flags), discreteFlowShift (each family brings
+  // its own timestep schedule). sampleGuidance is offered for Anima's
+  // full-quality previews; Krea 2 hides it per-model (its previews render
+  // through the CFG-free Turbo LoRA). Present beyond musubi: networkTypeSelect
   // + lokr (native LoKR), firstStepSample (--sample_at_first), and the
   // quantization capability covers its own Auto/int8/NF4 base values. Also
   // absent: stepsPacing — families/train.py has no --max_train_steps and no
   // step-cadence save/sample flags, so every pacing control is epoch-only
   // (the sidecar rejects steps-mode requests at launch as the backstop).
+  // timestepType / networkDropout likewise: families/train.py has no
+  // --timestep_sampling or --network_dropout (each family brings its own
+  // timestep schedule).
   fizgig: new Set([
     'lrSchedulerControls',
     'lrWarmupAnySchedule',
@@ -159,6 +167,7 @@ const PROVIDER_CAPABILITIES: Record<
     'networkTypeSelect',
     'lokr',
     'firstStepSample',
+    'sampleGuidance',
   ]),
   'ai-toolkit': new Set([
     // `train.lr_scheduler` has always existed (toolkit/scheduler.py) — neither
@@ -197,6 +206,8 @@ const PROVIDER_CAPABILITIES: Record<
     // Steps-native: the provider converts epoch-mode durations/cadences to
     // steps, so both units are offered.
     'stepsPacing',
+    'timestepType',
+    'networkDropout',
   ]),
   // Mock is a fake backend for UI testing, so it shows every field/branch
   // regardless of which real provider(s) support it. Derived from the full

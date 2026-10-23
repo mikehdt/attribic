@@ -151,6 +151,7 @@ export const FIELD_REGISTRY = defineFields({
     tier: 'advanced',
     group: 'learning',
     defaultKey: 'timestepType',
+    capability: 'timestepType',
   },
   timestepBias: {
     tier: 'advanced',
@@ -242,6 +243,7 @@ export const FIELD_REGISTRY = defineFields({
     tier: 'advanced',
     group: 'loraShape',
     defaultKey: 'networkDropout',
+    capability: 'networkDropout',
   },
   scaleWeightNorms: {
     tier: 'advanced',
@@ -494,7 +496,9 @@ export function getVisibleFields(
   provider: TrainingProvider,
 ): Set<TrainingFieldName> {
   const model = getModelById(modelId);
-  const hiddenByModel = new Set(model?.hiddenFields ?? []);
+  const hiddenByModel = new Set(
+    model?.providerHiddenFields?.[provider] ?? model?.hiddenFields ?? [],
+  );
 
   const visible = new Set<TrainingFieldName>();
   for (const [field, meta] of Object.entries(FIELD_REGISTRY)) {

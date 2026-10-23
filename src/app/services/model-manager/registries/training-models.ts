@@ -617,6 +617,24 @@ const TRAINING_CHECKPOINTS: DownloadableModel[] = [
     ],
   },
 
+  // Anima's official step-distillation LoRA, for Fizgig previews only.
+  // Same licence as the base model; public repo.
+  {
+    id: 'dl-anima-turbo-lora',
+    name: 'Anima Turbo LoRA',
+    repoId: 'circlestone-labs/Anima-Official-LoRAs',
+    feature: 'training',
+    architecture: 'anima',
+    componentType: 'turbo_lora',
+    description: 'Turbo distillation LoRA for fast Fizgig previews (~142 MB)',
+    files: [
+      {
+        name: 'anima-turbo-lora-v0.2.safetensors',
+        size: 148_902_616,
+      },
+    ],
+  },
+
   // --- Qwen-Image (musubi-tuner) ---
   // bf16 only — musubi quantises to fp8 at runtime (--fp8_base/--fp8_scaled/
   // --fp8_vl) and rejects the pre-quantised fp8 releases outright.

@@ -41,6 +41,7 @@ def make_request(
     datasets: list[DatasetEntry] = None,
     sample_prompts=(),
     with_turbo_lora: bool = False,
+    base_model: str = "krea2",
 ) -> StartJobRequest:
     model_paths = {
         "checkpoint": str(tmp_path / "dit.safetensors"),
@@ -54,7 +55,7 @@ def make_request(
     return StartJobRequest(
         project_path=str(tmp_path),
         provider=ProviderType.FIZGIG,
-        base_model="krea2",
+        base_model=base_model,
         output_path=str(tmp_path / "loras"),
         output_name="demo",
         datasets=datasets
@@ -759,3 +760,86 @@ class TestValidateRequest:
         touch_model_paths(request)
         errors = provider.validate_request(request)
         assert any("Qwen-Image VAE" in e for e in errors)
+
+
+# --------------------------------------------------------------------------
+# Anima — the second family, with its own preview recipe
+# --------------------------------------------------------------------------
+
+
+def anima_request(tmp_path: Path, hyperparameters: dict = None, **kwargs):
+    return make_request(
+        tmp_path, hyperparameters, base_model="anima", **kwargs
+    )
+
+
+class TestAnima:
+    def test_core_args_name_the_family(self, provider, tmp_path):
+        args = build_args(provider, anima_request(tmp_path), tmp_path)
+        assert "--family=anima" in args
+        assert f"--dit={tmp_path / 'dit.safetensors'}" in args
+        assert f"--text_encoder={tmp_path / 'te.safetensors'}" in args
+
+    def test_full_quality_previews_send_steps_cfg_and_negative(
+        self, provider, tmp_path
+    ):
+        request = anima_request(
+            tmp_path,
+            {"sample_steps": 20, "guidance_scale": 4.5},
+            sample_prompts=["1girl, solo"],
+        )
+        args = build_args(provider, request, tmp_path)
+        assert "--sample_steps=20" in args
+        assert "--sample_cfg_scale=4.5" in args
+        negative = next(a for a in args if a.startswith("--sample_negative="))
+        assert "worst quality" in negative
+        assert not any(a.startswith("--speed_lora") for a in args)
+
+    def test_cfg_off_sends_no_negative(self, provider, tmp_path):
+        request = anima_request(
+            tmp_path, {"guidance_scale": 1}, sample_prompts=["1girl"]
+        )
+        args = build_args(provider, request, tmp_path)
+        assert "--sample_cfg_scale=1" in args
+        assert not any(a.startswith("--sample_negative") for a in args)
+
+    def test_turbo_lora_takes_its_own_cfg_free_recipe(self, provider, tmp_path):
+        request = anima_request(
+            tmp_path,
+            {"sample_steps": 20, "guidance_scale": 4.5},
+            sample_prompts=["1girl"],
+            with_turbo_lora=True,
+        )
+        args = build_args(provider, request, tmp_path)
+        assert any(a.startswith("--speed_lora=") for a in args)
+        # Fizgig would otherwise fill CFG from the family's 4.5 default.
+        assert "--sample_cfg_scale=1" in args
+        assert not any(a.startswith("--sample_steps") for a in args)
+        assert not any(a.startswith("--sample_negative") for a in args)
+
+    def test_sampling_without_turbo_lora_passes(self, provider, tmp_path):
+        request = anima_request(tmp_path, sample_prompts=["1girl"])
+        touch_model_paths(request)
+        assert provider.validate_request(request) == []
+
+    def test_resident_bf16_passes_on_small_card(
+        self, provider, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(fizgig_module, "_gpu_total_vram_gb", lambda: 16.0)
+        request = anima_request(
+            tmp_path, {"transformer_quantization": "none", "blocks_to_swap": 0}
+        )
+        touch_model_paths(request)
+        assert provider.validate_request(request) == []
+
+    def test_block_swap_rejected(self, provider, tmp_path):
+        request = anima_request(tmp_path, {"blocks_to_swap": 4})
+        touch_model_paths(request)
+        errors = provider.validate_request(request)
+        assert any("at most 0" in e for e in errors)
+
+    def test_cache_dir_is_separate_from_krea2(self, provider, tmp_path):
+        krea = generate_toml(provider, make_request(tmp_path), tmp_path, "j1")
+        anima = generate_toml(provider, anima_request(tmp_path), tmp_path, "j2")
+        assert "fizgig-cache" in anima
+        assert krea != anima

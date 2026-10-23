@@ -19,9 +19,9 @@ export type ModelComponentType =
   | 'qwen'
   | 'training_adapter'
   /**
-   * The official Krea 2 Turbo distillation LoRA (~470 MB). Fizgig applies it
-   * at render time on the resident training DiT so previews come out in a
-   * few CFG-free steps (8 by default) — previews only, never merged into the
+   * A step-distillation LoRA (Krea 2's or Anima's official Turbo). Fizgig
+   * applies it at render time on the resident training DiT so previews come
+   * out in a few CFG-free steps — previews only, never merged into the
    * trained LoRA.
    */
   | 'turbo_lora'
@@ -89,6 +89,15 @@ export type ModelDefinition = {
    * default to compare against) can still be hidden per-model.
    */
   hiddenFields?: TrainingFieldName[];
+  /**
+   * Per-backend replacements for {@link hiddenFields}, for fields one backend
+   * can drive on this model and another can't (e.g. Anima's quantisation:
+   * Kohya has no flag for it, Fizgig does). A backend with no entry uses
+   * `hiddenFields`.
+   */
+  providerHiddenFields?: Partial<
+    Record<TrainingProvider, TrainingFieldName[]>
+  >;
   /**
    * Marks a model as experimental/untested — shows a warning badge in the
    * model select UI. Used for video models that currently only train on
@@ -308,6 +317,41 @@ const BASE_DEFAULTS: TrainingDefaults = {
   lowVram: true,
   layerOffloadPercent: 0,
 };
+
+const KREA2_HIDDEN_FIELDS: TrainingFieldName[] = [
+  // Musubi trains the network only — no TE-unfreeze path.
+  'trainTextEncoder',
+  'textEncoderLR',
+  'timestepBias',
+  // Flow-matching arch: DDPM-only mechanisms don't exist here.
+  'minSnrGamma',
+  'noiseOffset',
+  // Caching is mandatory and runs as separate pre-phases (musubi).
+  'cacheLatents',
+  'bucketResoSteps',
+  // Fixed per-arch sampler on both backends.
+  'sampleSampler',
+  // Musubi's krea2 scripts have no TE fp8 flag (the TE is hardcoded
+  // bf16), and ai-toolkit's quantize_te default matches this field's
+  // default — hidden so the musubi path can't promise what it can't do.
+  'textEncoderQuantization',
+];
+
+const ANIMA_HIDDEN_FIELDS: TrainingFieldName[] = [
+  // The Qwen3 text encoder (LLM adapter) stays frozen for Anima, so there's
+  // no text-encoder training path to expose.
+  'trainTextEncoder',
+  'timestepBias',
+  'textEncoderQuantization',
+  // Anima overrides post_process_loss to a no-op and samples noise
+  // without an offset — both are DDPM-only mechanisms its flow-matching
+  // path never consults (verified against sd-scripts anima_train_network.py).
+  'minSnrGamma',
+  'noiseOffset',
+  // Anima's sample path always uses its internal flow-match Euler;
+  // --sample_sampler is accepted by argparse but never consulted.
+  'sampleSampler',
+];
 
 export const MODEL_DEFINITIONS: ModelDefinition[] = [
   {
@@ -930,24 +974,12 @@ export const MODEL_DEFINITIONS: ModelDefinition[] = [
       'The ~24 GB bf16 DiT needs fp8 quantisation plus offloading on 16 GB cards — Musubi streams 26 of 28 blocks by default (fewer spills into system RAM and crawls); AI Toolkit streams its layers via the Transformer Offload % setting',
     ],
     availableResolutions: [512, 768, 1024, 1280],
-    hiddenFields: [
-      // Musubi trains the network only — no TE-unfreeze path.
-      'trainTextEncoder',
-      'textEncoderLR',
-      'timestepBias',
-      // Flow-matching arch: DDPM-only mechanisms don't exist here.
-      'minSnrGamma',
-      'noiseOffset',
-      // Caching is mandatory and runs as separate pre-phases (musubi).
-      'cacheLatents',
-      'bucketResoSteps',
-      // Fixed per-arch sampler on both backends.
-      'sampleSampler',
-      // Musubi's krea2 scripts have no TE fp8 flag (the TE is hardcoded
-      // bf16), and ai-toolkit's quantize_te default matches this field's
-      // default — hidden so the musubi path can't promise what it can't do.
-      'textEncoderQuantization',
-    ],
+    hiddenFields: KREA2_HIDDEN_FIELDS,
+    providerHiddenFields: {
+      // Previews render through the step-distilled Turbo LoRA with CFG off;
+      // guidanceScale describes RAW-model CFG, so the sidecar never sends it.
+      fizgig: [...KREA2_HIDDEN_FIELDS, 'guidanceScale'],
+    },
     defaults: {
       ...BASE_DEFAULTS,
       steps: 2500,
@@ -1139,7 +1171,7 @@ export const MODEL_DEFINITIONS: ModelDefinition[] = [
     architecture: 'anima',
     description:
       'Compact anime-focused DiT (~2B). Light on VRAM, trains fast on consumer GPUs',
-    providers: ['kohya', 'ai-toolkit', 'mock'],
+    providers: ['kohya', 'fizgig', 'ai-toolkit', 'mock'],
     // Kohya's `anima_train_network.py` takes the DiT, text encoder and VAE as
     // three separate `--flag=path` arguments.
     components: [
@@ -1176,29 +1208,60 @@ export const MODEL_DEFINITIONS: ModelDefinition[] = [
           hint: 'Diffusers pipeline directory — ai-toolkit cannot read the single-file DiT that Kohya uses',
         },
       ],
+      // Fizgig reads Kohya's split trio as-is, plus the optional official
+      // Turbo LoRA for fast previews.
+      fizgig: [
+        {
+          type: 'checkpoint',
+          label: 'Anima DiT Model',
+          required: true,
+          downloadId: 'dl-anima-dit',
+        },
+        {
+          type: 'qwen',
+          label: 'Qwen3 0.6B Text Encoder',
+          required: true,
+          downloadId: 'shared-anima-qwen3',
+        },
+        {
+          type: 'vae',
+          label: 'Qwen-Image VAE',
+          required: true,
+          downloadId: 'shared-anima-vae',
+        },
+        {
+          type: 'turbo_lora',
+          label: 'Anima Turbo LoRA (previews)',
+          required: false,
+          downloadId: 'dl-anima-turbo-lora',
+          hint: 'Optional — 10-step, CFG-free previews. Without it, previews render at full quality using Sample Steps and Guidance',
+        },
+      ],
+    },
+    providerDefaults: {
+      // Auto plans bf16 on a 16 GB card (~9 GB peak), the base Fizgig also
+      // compiles for speed on longer runs. Sampling follows Fizgig's own
+      // Anima preview defaults (20 steps, CFG 4.5).
+      fizgig: {
+        transformerQuantization: 'auto',
+        blocksToSwap: 0,
+        sampleSteps: 20,
+        guidanceScale: 4.5,
+      },
     },
     tips: [
       'Rank 32 is the community standard for Anima — unlike SDXL, dim 16 tends to underfit',
       'Wants ~2,500–3,500 steps at 1e-4 — one subject sits at the low end, multi-concept sets higher',
       'Batch 2+ trains more reliably than batch 1 (bump the LR if you raise it to 4)',
+      'Fizgig marks its Anima support as experimental — it trains on the same files as Kohya, so comparing the two backends costs no extra downloads',
     ],
     availableResolutions: [512, 768, 1024, 1536],
-    hiddenFields: [
-      // The Qwen3 text encoder (LLM adapter) stays frozen for Anima, so there's
-      // no text-encoder training path to expose.
-      'trainTextEncoder',
-      'timestepBias',
-      'transformerQuantization',
-      'textEncoderQuantization',
-      // Anima overrides post_process_loss to a no-op and samples noise
-      // without an offset — both are DDPM-only mechanisms its flow-matching
-      // path never consults (verified against sd-scripts anima_train_network.py).
-      'minSnrGamma',
-      'noiseOffset',
-      // Anima's sample path always uses its internal flow-match Euler;
-      // --sample_sampler is accepted by argparse but never consulted.
-      'sampleSampler',
-    ],
+    hiddenFields: [...ANIMA_HIDDEN_FIELDS, 'transformerQuantization'],
+    providerHiddenFields: {
+      // Fizgig has Auto/bf16/int8/NF4 bases for Anima, but no block swap in
+      // its Anima driver (and at ~9 GB peak in bf16 it never needs one).
+      fizgig: [...ANIMA_HIDDEN_FIELDS, 'blocksToSwap'],
+    },
     defaults: {
       ...BASE_DEFAULTS,
       // Trains fast, but not as briefly as its size suggests: 1,600 steps at

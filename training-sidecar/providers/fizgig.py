@@ -1,4 +1,4 @@
-"""Fizgig training provider (experimental — Krea 2 only).
+"""Fizgig training provider (experimental — Krea 2 and Anima).
 
 shootthesound/Fizgig is not sd-scripts lineage, but it deliberately mimics the
 sd-scripts contract everywhere this provider touches it — verified against the
@@ -6,7 +6,8 @@ checkout: dataset TOML with `[general]` + flat `[[datasets]]` blocks
 (musubi-shaped: image_directory / cache_directory / caption_extension), a
 `cache latents -> cache text -> train` pipeline whose scripts skip up-to-date
 items (since upstream f9a83e4, 2026-10-01, Krea 2 runs through the shared
-family scripts `families/cache.py` / `families/train.py --family krea2`), a `steps`-desc tqdm bar with `avr_loss=` in the postfix, `epoch N/M`
+family scripts `families/cache.py` / `families/train.py --family <name>`,
+as Anima always has), a `steps`-desc tqdm bar with `avr_loss=` in the postfix, `epoch N/M`
 lines between epochs, `{output_name}-{epoch:06d}.safetensors` checkpoints,
 `{output_name}-NNNNNN-state` resume dirs, and epoch-cadence sample files named
 `{output_name}_e{epoch:06d}_{idx:02d}_{ts}_{seed}.png` under
@@ -31,13 +32,15 @@ What genuinely differs, and lives here:
   Fizgig's own GUI does. There is no fp8 base any more. torch.compile of the
   transformer blocks is left on Fizgig's `auto` policy (it compiles when the
   run is long enough to repay the warm-up, and never under block swap).
-- **Turbo-LoRA previews.** Samples render on the resident training DiT with
-  the official Krea 2 Turbo LoRA applied at render time (few-step, CFG-free)
-  — the optional `turbo_lora` component. Sample width/height are global flags
-  rather than per-prompt, so the first prompt's size wins. sampleSteps is
-  forwarded (the form defaults it to 8 on this provider); guidanceScale is
-  deliberately not — it describes RAW-model CFG, and the Turbo path is
-  CFG-free unless given a negative prompt, which we never send.
+- **Per-model preview recipes.** Samples render on the resident training DiT;
+  the optional `turbo_lora` component is the family's speed LoRA, applied at
+  render time only. Krea 2 previews always go through it (few-step,
+  CFG-free): sampleSteps is forwarded (the form defaults it to 8 there),
+  guidanceScale deliberately not — it describes RAW-model CFG. Anima previews
+  at full quality with the form's steps, CFG and the model card's negative,
+  unless the Turbo LoRA is set, which switches to its own CFG-free recipe.
+  Sample width/height are global flags rather than per-prompt, so the first
+  prompt's size wins.
 
 Log-grammar deltas: Fizgig logs a save only after it lands ("[save] <path>",
 no "saving checkpoint" line first) — intermediate saves get no activity
@@ -123,6 +126,61 @@ SUPPORTED_MODELS = [
         # swap (torch.compile refuses under swap), so 0 is the interesting
         # default on 16 GB.
         "max_blocks_to_swap": 26,
+        # int8 needs ~19 GB at 1 MP (the family's train_memory), bf16 more.
+        "small_card_resident": ("auto", "nf4"),
+        "preview": {"speed_lora_required": True},
+        "train_defaults": {
+            "optimizer": "adamw8bit",
+            "lr": 1e-4,
+            "resolution": [1024],
+        },
+    },
+    {
+        "id": "anima",
+        "name": "Anima",
+        "architecture": "anima",
+        "family": "anima",
+        "train_script": "src/fizgig/families/train.py",
+        "cache_script": "src/fizgig/families/cache.py",
+        # The same split trio Kohya's anima_train_network.py reads.
+        "components": [
+            {
+                "key": "checkpoint",
+                "flag": "dit",
+                "label": "Anima DiT",
+                "required": True,
+            },
+            {
+                "key": "vae",
+                "flag": "vae",
+                "label": "Qwen-Image VAE",
+                "required": True,
+            },
+            {
+                "key": "qwen",
+                "flag": "text_encoder",
+                "label": "Qwen3 0.6B text encoder",
+                "required": True,
+            },
+            {
+                "key": "turbo_lora",
+                "flag": "speed_lora",
+                "label": "Anima Turbo LoRA (previews)",
+                "required": False,
+            },
+        ],
+        # Fizgig's Anima driver has no block swap; at ~9 GB peak in bf16 it
+        # never needs one on 16 GB, and Auto plans bf16 there.
+        "max_blocks_to_swap": 0,
+        "preview": {
+            "speed_lora_required": False,
+            # Fizgig's CLI leaves the negative empty unless one is sent; its
+            # GUI defaults to the model card's, so send that.
+            "negative": (
+                "worst quality, low quality, score_1, score_2, score_3, "
+                "artist name, blurry, jpeg artifacts, chromatic aberration"
+            ),
+        },
         "train_defaults": {
             "optimizer": "adamw8bit",
             "lr": 1e-4,
@@ -254,9 +312,8 @@ def _find_model(model_id: str) -> Optional[dict]:
     return None
 
 
-# Krea 2's int8 base needs ~19 GB at 1 MP (the family description's
-# train_memory) and bf16 more. Below this card size only NF4 — or Auto, which
-# plans its way to NF4 — fits with swap off.
+# Below this card size, a model's `small_card_resident` precisions are the
+# only ones that fit with swap off.
 _SMALL_CARD_GB = 20.0
 
 _total_vram_cache: Optional[float] = None
@@ -298,7 +355,7 @@ def _gpu_total_vram_gb() -> Optional[float]:
 
 
 class FizgigProvider(SdScriptsProvider):
-    """Training provider backed by shootthesound/Fizgig (Krea 2 only)."""
+    """Training provider backed by shootthesound/Fizgig (Krea 2, Anima)."""
 
     # train.py: `logger.info(f"Training complete -> {final}")` is the only
     # run-end line — there is no "model saved." here.
@@ -456,10 +513,12 @@ class FizgigProvider(SdScriptsProvider):
                 f"Fizgig has no '{quant}' base precision — pick Auto, None "
                 "(bf16), int8 or NF4"
             )
-        total_vram = _gpu_total_vram_gb()
+        resident_ok = model_def.get("small_card_resident")
+        total_vram = _gpu_total_vram_gb() if resident_ok else None
         if (
-            quant in ("none", "int8")
-            and total_vram is not None
+            total_vram is not None
+            and quant in _PRECISIONS
+            and quant not in resident_ok
             and total_vram < _SMALL_CARD_GB
             and blocks_to_swap == 0
         ):
@@ -483,10 +542,14 @@ class FizgigProvider(SdScriptsProvider):
             if not Path(path).exists():
                 errors.append(f"{comp['label']} path does not exist: {path}")
 
-        if request.sample_prompts and not model_paths.get("turbo_lora"):
+        if (
+            request.sample_prompts
+            and model_def["preview"]["speed_lora_required"]
+            and not model_paths.get("turbo_lora")
+        ):
             errors.append(
-                "Fizgig renders previews with the Krea 2 Turbo LoRA — set "
-                "that component, or disable sampling for this run"
+                f"Fizgig renders {model_def['name']} previews with its Turbo "
+                "LoRA — set that component, or disable sampling for this run"
             )
 
         return errors
@@ -712,8 +775,8 @@ class FizgigProvider(SdScriptsProvider):
         absent vs the musubi builder: `--mixed_precision`/`--save_precision`
         (bf16 is hardcoded), `--network_module` (implied), step-based
         duration/cadence (epoch-only — enforced in validate_request),
-        `--discrete_flow_shift` (Krea 2 derives its shift from the image-token
-        count), `--network_dropout`/`--scale_weight_norms`/`--network_args`
+        `--discrete_flow_shift` (each family brings its own timestep
+        schedule), `--network_dropout`/`--scale_weight_norms`/`--network_args`
         (no such flags), and `--sdpa`/data-loader flags (Fizgig picks its own
         attention backend and loader setup).
         """
@@ -810,23 +873,32 @@ class FizgigProvider(SdScriptsProvider):
             args.append(f"--resume={hp['resume_state']}")
 
         if request.sample_prompts:
-            args.extend(self._sample_args(request, config_dir, paths))
+            args.extend(self._sample_args(request, config_dir, paths, model_def))
 
         return args
 
     def _sample_args(
-        self, request: StartJobRequest, config_dir: str, paths: dict
+        self,
+        request: StartJobRequest,
+        config_dir: str,
+        paths: dict,
+        model_def: dict,
     ) -> list[str]:
-        """Prompt file + preview flags for the Turbo-LoRA sampling path.
+        """Prompt file + preview flags, per the model's preview recipe.
 
         Fizgig prompt files are one plain prompt per line — no sd-scripts
         `--w/--h/--s` inline flags. Size is global, so the first prompt's
-        resolved size applies to every preview. Step count is forwarded (the
-        form defaults it to 8 on this provider, matching Fizgig's own CLI
-        default for the Turbo path); CFG stays on Fizgig's default (off) — its
-        --sample_cfg_scale only means anything paired with a negative prompt,
-        and the form's guidanceScale describes RAW-model CFG, so that field
-        is hidden on this provider rather than sent.
+        resolved size applies to every preview.
+
+        Krea 2 (speed LoRA required): step count is forwarded (the form
+        defaults it to 8, Fizgig's own Turbo default); CFG stays on Fizgig's
+        default (off) — the form's guidanceScale describes RAW-model CFG, so
+        that field is hidden there rather than sent.
+
+        Anima: with no Turbo LoRA, the form's steps and CFG plus the card's
+        negative. With one, its own step count, and CFG pinned to 1 — Fizgig
+        otherwise fills CFG from the family's full-quality default (4.5) and
+        would run the CFG-free Turbo with guidance.
         """
         hp = request.hyperparameters
 
@@ -839,13 +911,27 @@ class FizgigProvider(SdScriptsProvider):
         width, height = request.sample_size_at(0, 1024, 1024)
         args = [
             f"--sample_prompts={prompt_file}",
-            f"--speed_lora={paths['turbo_lora']}",
             f"--sample_width={width}",
             f"--sample_height={height}",
         ]
+        preview = model_def["preview"]
+        turbo = paths.get("turbo_lora")
+        if turbo:
+            args.append(f"--speed_lora={turbo}")
         sample_steps = int(hp.get("sample_steps", 0) or 0)
-        if sample_steps > 0:
-            args.append(f"--sample_steps={sample_steps}")
+        if preview["speed_lora_required"]:
+            if sample_steps > 0:
+                args.append(f"--sample_steps={sample_steps}")
+        elif turbo:
+            args.append("--sample_cfg_scale=1")
+        else:
+            if sample_steps > 0:
+                args.append(f"--sample_steps={sample_steps}")
+            guidance = float(hp.get("guidance_scale", 0) or 0)
+            if guidance > 0:
+                args.append(f"--sample_cfg_scale={_num(guidance)}")
+            if guidance != 1 and preview.get("negative"):
+                args.append(f"--sample_negative={preview['negative']}")
         sample_every_epochs = int(hp.get("sample_every_n_epochs", 0) or 0)
         if sample_every_epochs > 0:
             args.append(f"--sample_every_n_epochs={sample_every_epochs}")
