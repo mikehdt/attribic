@@ -44,6 +44,7 @@ export const CAPTION_EMISSION_NAMES: Record<CaptionEmission, string> = {
 const ARCHITECTURE_PREFERENCE: Record<ModelArchitecture, CaptionEmission> = {
   sdxl: 'tags',
   anima: 'both',
+  mossimage: 'natural',
   zimage: 'natural',
   flux: 'natural',
   wan: 'natural',

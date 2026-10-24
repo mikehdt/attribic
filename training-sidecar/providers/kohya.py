@@ -2,9 +2,9 @@
 
 Covers SDXL (plus its Illustrious/NoobAI finetunes), Anima — the
 Cosmos-Predict2-based anime DiT supported in mainline kohya-ss/sd-scripts via
-`anima_train_network.py` — and Flux.1 Dev/Schnell via `flux_train_network.py`
+`anima_train_network.py` — Flux.1 Dev/Schnell via `flux_train_network.py`
 (a second backend for the models ai-toolkit already trains, loading the same
-four single-file weights). Multi-file archs need each model path explicitly —
+four single-file weights), and MOSS-Image via `moss_image_train_network.py`. Multi-file archs need each model path explicitly —
 unlike ai-toolkit which takes a single checkpoint and resolves the rest.
 
 Training is launched with `accelerate launch <arch>_train_network.py ...` as a
@@ -29,6 +29,7 @@ from providers.sd_scripts_base import (
     _num,
     _parse_kv_args,
     _parse_native_resolution,
+    _prompt_line_has_flag,
     _toml_bool,
     _toml_str,
 )
@@ -295,6 +296,62 @@ SUPPORTED_MODELS = [
             "steps": 2000,
             "timestep_sampling": "sigmoid",
             "discrete_flow_shift": 1.0,
+        },
+    },
+    {
+        "id": "moss-image",
+        "name": "MOSS-Image",
+        "architecture": "mossimage",
+        "train_script": "moss_image_train_network.py",
+        # Regex-selected generic LoRA: all six Linears of the 42 blocks.
+        "network_module": "networks.lora_generic",
+        "components": [
+            {
+                "key": "checkpoint",
+                "flag": "pretrained_model_name_or_path",
+                "label": "MOSS-Image Base DiT",
+                "required": True,
+            },
+            {
+                "key": "qwen",
+                "flag": "text_encoder",
+                "label": "Qwen3.5-9B text encoder",
+                "required": True,
+            },
+            {"key": "vae", "flag": "vae", "label": "FLUX.2 VAE", "required": True},
+        ],
+        "flow_matching": True,
+        "no_half_vae": False,
+        "supports_block_swap": True,
+        "max_blocks_to_swap": 40,
+        "h2d_block_swap": True,
+        # No fp8 path (the script disables --fp8_base with a warning); the
+        # quantised base is ConvRot int8. A pre-quantised text encoder file is
+        # detected from its tensors, so no TE flag is needed for it.
+        "supports_convrot_int8": True,
+        # Completes the pretraining timestep distribution that `sigma` + shift
+        # 1.0 (the model defaults, fixed in the UI) start: logit-normal
+        # mean -1.09 / std 0.95, unweighted loss (docs/moss_image_train_network.md
+        # 7.2).
+        "extra_args": [
+            "--weighting_scheme=logit_normal",
+            "--logit_mean=-1.09",
+            "--logit_std=0.95",
+        ],
+        # Always flow-match Euler on the training grid.
+        "supports_sample_sampler": False,
+        # The USERGUIDE's negative tags; sd-scripts' own default is empty.
+        "sample_negative": "worst quality, bad anatomy, watermark, jpeg artifact",
+        "train_defaults": {
+            "optimizer": "AdamW8bit",
+            "lr": 1e-4,
+            "dtype": "bf16",
+            "resolution": [1024],
+            "steps": 2000,
+            "timestep_sampling": "sigma",
+            "discrete_flow_shift": 1.0,
+            "sample_steps": 30,
+            "guidance_scale": 4.0,
         },
     },
 ]
@@ -697,6 +754,14 @@ class KohyaProvider(SdScriptsProvider):
         blocks_to_swap = int(hp.get("blocks_to_swap", 0) or 0)
         if blocks_to_swap > 0 and model_def.get("supports_block_swap"):
             args.append(f"--blocks_to_swap={blocks_to_swap}")
+            # H2D-only streaming (ported from musubi, sd-scripts 0.12.2): only
+            # host->device copies, so faster for a frozen base. Needs gradient
+            # checkpointing. Opted in per model so older entries keep the
+            # swap they were tuned on.
+            if model_def.get("h2d_block_swap") and hp.get(
+                "gradient_checkpointing", True
+            ):
+                args.append("--block_swap_h2d_only")
 
         # fp8 quantisation (Flux only; Anima has no fp8 support and SDXL fits
         # comfortably at bf16 — the UI hides the quantization fields for those
@@ -711,6 +776,11 @@ class KohyaProvider(SdScriptsProvider):
                 args.append("--fp8_base")
             elif transformer_fp8:
                 args.append("--fp8_base_unet")
+        if (
+            model_def.get("supports_convrot_int8")
+            and hp.get("transformer_quantization") == "int8"
+        ):
+            args.append("--convrot_int8")
 
         # Checkpoint saving. The user picks either a step or epoch cadence; the
         # Node side sends whichever is non-zero (steps take precedence). sd-scripts
@@ -764,19 +834,21 @@ class KohyaProvider(SdScriptsProvider):
         # Flux prompt lines carry embedded guidance as `--g` (`--l` is real
         # CFG, defaulting off) — the SDXL family uses `--l` for CFG.
         guidance_flag = model_def.get("sample_guidance_flag")
+        negative = model_def.get("sample_negative")
         prompt_lines = []
         for i, prompt in enumerate(request.sample_prompts):
             width, height = request.sample_size_at(i, sample_w, sample_h)
-            prompt_lines.append(
-                self._add_missing_sample_flags(
-                    prompt,
-                    width,
-                    height,
-                    sample_steps,
-                    sample_guidance,
-                    guidance_flag,
-                )
+            line = self._add_missing_sample_flags(
+                prompt,
+                width,
+                height,
+                sample_steps,
+                sample_guidance,
+                guidance_flag,
             )
+            if negative and not _prompt_line_has_flag(line, "n"):
+                line += f" --n {negative}"
+            prompt_lines.append(line)
 
         prompt_file = os.path.join(
             config_dir, f"{request.output_name}.sample-prompts.txt"

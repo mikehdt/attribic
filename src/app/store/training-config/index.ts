@@ -1203,13 +1203,18 @@ function coerceDurationPacing(form: FormState): FormState {
 
 /**
  * Ensure `form.transformerQuantization` is one the selected backend has a
- * flag for — int8/NF4 exist only on fizgig, so a value carried across a
+ * flag for on this model — int8/NF4 exist only on fizgig (and int8 on Kohya
+ * for MOSS-Image alone), so a value carried across a
  * provider switch (or loaded from a fizgig-saved config) would render the
  * picker blank and be rejected sidecar-side at launch.
  */
 function coerceQuantization(form: FormState): FormState {
   if (
-    isQuantizationSupported(form.transformerQuantization, form.selectedProvider)
+    isQuantizationSupported(
+      form.transformerQuantization,
+      form.selectedProvider,
+      form.modelId,
+    )
   ) {
     return form;
   }

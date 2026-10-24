@@ -1,4 +1,4 @@
-"""Fizgig training provider (experimental — Krea 2 and Anima).
+"""Fizgig training provider (experimental — Krea 2, Anima, MOSS-Image).
 
 shootthesound/Fizgig is not sd-scripts lineage, but it deliberately mimics the
 sd-scripts contract everywhere this provider touches it — verified against the
@@ -39,8 +39,12 @@ What genuinely differs, and lives here:
   guidanceScale deliberately not — it describes RAW-model CFG. Anima previews
   at full quality with the form's steps, CFG and the model card's negative,
   unless the Turbo LoRA is set, which switches to its own CFG-free recipe.
+  MOSS-Image is Anima's full-quality path with no Turbo, rendered on the SFT
+  checkpoint (`--preview_checkpoint`) when the optional `preview_dit` is set.
   Sample width/height are global flags rather than per-prompt, so the first
   prompt's size wins.
+- **Family options.** Defaults Fizgig's GUI applies but its CLI doesn't
+  (MOSS-Image's Clean-end share) ride `--family_option KEY=VALUE`.
 
 Log-grammar deltas: Fizgig logs a save only after it lands ("[save] <path>",
 no "saving checkpoint" line first) — intermediate saves get no activity
@@ -181,6 +185,59 @@ SUPPORTED_MODELS = [
                 "artist name, blurry, jpeg artifacts, chromatic aberration"
             ),
         },
+        "train_defaults": {
+            "optimizer": "adamw8bit",
+            "lr": 1e-4,
+            "resolution": [1024],
+        },
+    },
+    {
+        "id": "moss-image",
+        "name": "MOSS-Image",
+        "architecture": "mossimage",
+        "family": "moss_image",
+        "train_script": "src/fizgig/families/train.py",
+        "cache_script": "src/fizgig/families/cache.py",
+        "components": [
+            {
+                "key": "checkpoint",
+                "flag": "dit",
+                "label": "MOSS-Image Base DiT",
+                "required": True,
+            },
+            {
+                "key": "vae",
+                "flag": "vae",
+                "label": "FLUX.2 VAE",
+                "required": True,
+            },
+            {
+                "key": "qwen",
+                "flag": "text_encoder",
+                "label": "Qwen3.5-9B text encoder",
+                "required": True,
+            },
+            {
+                "key": "preview_dit",
+                "flag": "preview_checkpoint",
+                "label": "MOSS-Image SFT (previews)",
+                "required": False,
+            },
+        ],
+        # 42 blocks; the driver streams all but two.
+        "max_blocks_to_swap": 40,
+        # The bf16 base peaks ~15 GB with its preview; int8 ~10.5, NF4 ~8.5.
+        "small_card_resident": ("auto", "int8", "nf4"),
+        "preview": {
+            "speed_lora_required": False,
+            # MOSS's USERGUIDE negative tags, Fizgig's GUI default.
+            "negative": "worst quality, bad anatomy, watermark, jpeg artifact",
+        },
+        # The Clean-end share Fizgig's presets all set: 60% of steps below
+        # sigma 0.5 until epoch 7, sliding to 30% by 15, every 2nd epoch after
+        # back at 60. Unset, the CLI falls back to the reference's ~11%, which
+        # Fizgig measured slower to likeness and jumpier between epochs.
+        "family_options": {"lownoise_pct": "60:7:30:15:2"},
         "train_defaults": {
             "optimizer": "adamw8bit",
             "lr": 1e-4,
@@ -355,7 +412,7 @@ def _gpu_total_vram_gb() -> Optional[float]:
 
 
 class FizgigProvider(SdScriptsProvider):
-    """Training provider backed by shootthesound/Fizgig (Krea 2, Anima)."""
+    """Training provider backed by shootthesound/Fizgig."""
 
     # train.py: `logger.info(f"Training complete -> {final}")` is the only
     # run-end line — there is no "model saved." here.
@@ -815,6 +872,9 @@ class FizgigProvider(SdScriptsProvider):
             args.append("--network_type=lokr")
             args.append(f"--lokr_factor={int(hp.get('lokr_factor', 8))}")
 
+        for key, value in model_def.get("family_options", {}).items():
+            args.append(f"--family_option={key}={value}")
+
         quant = str(hp.get("transformer_quantization", "auto") or "auto")
         precision = _PRECISIONS.get(quant, "auto")
         args.append(f"--precision={precision}")
@@ -895,8 +955,9 @@ class FizgigProvider(SdScriptsProvider):
         default (off) — the form's guidanceScale describes RAW-model CFG, so
         that field is hidden there rather than sent.
 
-        Anima: with no Turbo LoRA, the form's steps and CFG plus the card's
-        negative. With one, its own step count, and CFG pinned to 1 — Fizgig
+        Anima and MOSS-Image: with no Turbo LoRA, the form's steps and CFG
+        plus the card's negative (MOSS renders them on SFT when that file is
+        set — a preview checkpoint takes the steps/CFG it's given). With one, its own step count, and CFG pinned to 1 — Fizgig
         otherwise fills CFG from the family's full-quality default (4.5) and
         would run the CFG-free Turbo with guidance.
         """
@@ -918,6 +979,8 @@ class FizgigProvider(SdScriptsProvider):
         turbo = paths.get("turbo_lora")
         if turbo:
             args.append(f"--speed_lora={turbo}")
+        if paths.get("preview_dit"):
+            args.append(f"--preview_checkpoint={paths['preview_dit']}")
         sample_steps = int(hp.get("sample_steps", 0) or 0)
         if preview["speed_lora_required"]:
             if sample_steps > 0:

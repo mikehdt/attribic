@@ -314,6 +314,7 @@ const TrainingConfigFormComponent = ({
             nativeResolution={state.nativeResolution}
             viewMode={viewMode}
             provider={state.selectedProvider}
+            modelId={currentModel.id}
             mixedPrecision={state.mixedPrecision}
             transformerQuantization={state.transformerQuantization}
             textEncoderQuantization={state.textEncoderQuantization}

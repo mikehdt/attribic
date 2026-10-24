@@ -8,7 +8,15 @@ import type { TrainingFieldName } from './field-registry';
 import { TRAINING_PROVIDER_SHORT_LABELS, type TrainingProvider } from './types';
 
 export type ModelArchitecture =
-  'flux' | 'sdxl' | 'zimage' | 'krea2' | 'qwenimage' | 'anima' | 'wan' | 'ltx';
+  | 'flux'
+  | 'sdxl'
+  | 'zimage'
+  | 'krea2'
+  | 'qwenimage'
+  | 'anima'
+  | 'mossimage'
+  | 'wan'
+  | 'ltx';
 
 export type ModelComponentType =
   | 'checkpoint'
@@ -25,6 +33,12 @@ export type ModelComponentType =
    * trained LoRA.
    */
   | 'turbo_lora'
+  /**
+   * A second checkpoint Fizgig renders training previews on instead of the
+   * model being trained — MOSS-Image SFT, where the LoRA trained on Base is
+   * actually used. Previews only, never trained.
+   */
+  | 'preview_dit'
   /**
    * A whole diffusers pipeline directory rather than a weights file. Distinct
    * from `checkpoint` because a model can need *both* shapes depending on the
@@ -97,6 +111,14 @@ export type ModelDefinition = {
    */
   providerHiddenFields?: Partial<
     Record<TrainingProvider, TrainingFieldName[]>
+  >;
+  /**
+   * Per-backend replacements for the transformer-quantisation choices, where
+   * a backend's flags differ by model (Kohya: fp8 for Flux, ConvRot int8 and
+   * no fp8 for MOSS-Image). A backend with no entry offers its usual set.
+   */
+  quantizationOptions?: Partial<
+    Record<TrainingProvider, TrainingDefaults['transformerQuantization'][]>
   >;
   /**
    * Marks a model as experimental/untested — shows a warning badge in the
@@ -1282,6 +1304,119 @@ export const MODEL_DEFINITIONS: ModelDefinition[] = [
     },
   },
   {
+    id: 'moss-image',
+    name: 'MOSS-Image',
+    architecture: 'mossimage',
+    description:
+      'OpenMOSS 5B single-stream DiT with a Qwen3.5-9B text encoder — strong text rendering, long prompts',
+    // Both backends read the same three single files. The Base DiT is what
+    // OpenMOSS recommend training on; the LoRA is used on SFT.
+    providers: ['fizgig', 'kohya', 'mock'],
+    components: [
+      {
+        type: 'checkpoint',
+        label: 'MOSS-Image Base DiT',
+        required: true,
+        downloadId: 'dl-moss-image-base',
+        hint: 'Train on Base — SFT is the everyday checkpoint the LoRA is used on',
+      },
+      {
+        type: 'qwen',
+        label: 'Qwen3.5-9B Text Encoder',
+        required: true,
+        downloadId: 'shared-moss-image-te',
+      },
+      {
+        type: 'vae',
+        label: 'FLUX.2 VAE (small decoder)',
+        required: true,
+        downloadId: 'shared-moss-image-vae',
+      },
+    ],
+    providerComponents: {
+      fizgig: [
+        {
+          type: 'checkpoint',
+          label: 'MOSS-Image Base DiT',
+          required: true,
+          downloadId: 'dl-moss-image-base',
+          hint: 'Train on Base — SFT is the everyday checkpoint the LoRA is used on',
+        },
+        {
+          type: 'qwen',
+          label: 'Qwen3.5-9B Text Encoder',
+          required: true,
+          downloadId: 'shared-moss-image-te',
+        },
+        {
+          type: 'vae',
+          label: 'FLUX.2 VAE (small decoder)',
+          required: true,
+          downloadId: 'shared-moss-image-vae',
+        },
+        {
+          type: 'preview_dit',
+          label: 'MOSS-Image SFT (previews)',
+          required: false,
+          downloadId: 'dl-moss-image-sft',
+          hint: 'Optional — previews render on SFT, where the LoRA is used. Without it they render on the Base being trained',
+        },
+      ],
+    },
+    // Kohya's MOSS script has no fp8 path; its quantised base is ConvRot int8.
+    quantizationOptions: {
+      kohya: ['none', 'int8'],
+    },
+    tips: [
+      'Trained on long, detailed natural-language captions (up to 4,096 tokens) — describe the whole image, including any text in it exactly as written',
+      'Fizgig previews on SFT when that file is set; Kohya previews render on the Base, which looks flatter than the LoRA will on SFT',
+      "Kohya's int8 base needs triton-windows in its venv for speed — without it training still works, just slower than bf16",
+      "Fizgig's own presets run 70 epochs on small datasets and pick the best epoch afterwards — likeness keeps improving late",
+    ],
+    availableResolutions: [512, 768, 1024, 1280],
+    hiddenFields: [
+      // The text encoder and its text adapter stay frozen (OpenMOSS's advice).
+      'trainTextEncoder',
+      'textEncoderLR',
+      'timestepBias',
+      'minSnrGamma',
+      'noiseOffset',
+      'sampleSampler',
+      // A pre-quantised int8 encoder is detected from the file itself.
+      'textEncoderQuantization',
+      // Fixed to the pretraining distribution (sigma + logit-normal -1.09 /
+      // 0.95, no shift) on Kohya; Fizgig brings its own schedule.
+      'timestepType',
+      'discreteFlowShift',
+    ],
+    defaults: {
+      ...BASE_DEFAULTS,
+      // Fizgig's Standard preset: rank 32 / alpha 32, constant 1e-4, 1 MP.
+      // A 62-image set reached strong likeness by epoch 12 and was still
+      // improving at 32 (~2,000 steps).
+      steps: 2000,
+      epochs: 40,
+      networkDim: 32,
+      networkAlpha: 32,
+      resolution: [1024],
+      transformerQuantization: 'int8',
+      textEncoderQuantization: 'none',
+      timestepType: 'sigma',
+      discreteFlowShift: 1,
+      sampleEvery: 250,
+      // ComfyUI's recipe as Fizgig measured it: 30 steps, CFG 4.
+      sampleSteps: 30,
+      guidanceScale: 4,
+    },
+    providerDefaults: {
+      // Auto plans int8 (or NF4 on smaller cards) and compiles the blocks.
+      fizgig: {
+        transformerQuantization: 'auto',
+        blocksToSwap: 0,
+      },
+    },
+  },
+  {
     id: 'wan22-14b',
     name: 'Wan 2.2 14B',
     architecture: 'wan',
@@ -1354,6 +1489,7 @@ const ARCHITECTURE_LABELS: Record<ModelArchitecture, string> = {
   krea2: 'Krea',
   qwenimage: 'Qwen-Image',
   anima: 'Anima',
+  mossimage: 'MOSS-Image',
   wan: 'Wan',
   ltx: 'LTX-Video',
 };
@@ -1689,7 +1825,7 @@ export const TRANSFORMER_QUANTIZATION_OPTIONS: QuantizationOption[] = [
   },
   {
     value: 'int8',
-    label: 'int8 W8A8 (faster, exact gradients)',
+    label: 'int8 (about half the VRAM of bf16)',
     providers: ['fizgig'],
   },
   {
@@ -1702,12 +1838,15 @@ export const TRANSFORMER_QUANTIZATION_OPTIONS: QuantizationOption[] = [
 /** Transformer quantisations the backend has a flag for, for the picker. */
 export function getQuantizationOptions(
   provider: TrainingProvider,
+  modelId: string,
 ): QuantizationOption[] {
-  return TRANSFORMER_QUANTIZATION_OPTIONS.filter(
-    (item) =>
-      provider === 'mock' ||
-      !item.providers ||
-      item.providers.includes(provider),
+  const pinned = getModelById(modelId)?.quantizationOptions?.[provider];
+  return TRANSFORMER_QUANTIZATION_OPTIONS.filter((item) =>
+    pinned
+      ? pinned.includes(item.value)
+      : provider === 'mock' ||
+        !item.providers ||
+        item.providers.includes(provider),
   );
 }
 
@@ -1715,12 +1854,13 @@ export function getQuantizationOptions(
 export function isQuantizationSupported(
   quantization: string,
   provider: TrainingProvider,
+  modelId: string,
 ): boolean {
   const option = TRANSFORMER_QUANTIZATION_OPTIONS.find(
     (q) => q.value === quantization,
   );
-  if (!option || !option.providers) return true;
-  return provider === 'mock' || option.providers.includes(provider);
+  if (!option) return true;
+  return getQuantizationOptions(provider, modelId).includes(option);
 }
 
 /**

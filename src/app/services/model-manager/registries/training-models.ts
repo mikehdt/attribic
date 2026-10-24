@@ -266,6 +266,64 @@ const SHARED_COMPONENTS: DownloadableModel[] = [
     sharedId: 'anima-vae',
     description: 'Qwen-Image VAE for Anima (~242 MB)',
   },
+
+  // --- MOSS-Image text encoder + VAE ---
+  // Comfy-Org's repack carries every file both trainers read. The int8 ConvRot
+  // encoder is the default: sd-scripts and Fizgig both detect and decode it,
+  // it caches on a 16 GB card where bf16 peaks at ~15.5 GB, and Fizgig
+  // measured it at 0.9995 cosine to bf16.
+  {
+    id: 'shared-moss-image-te',
+    name: 'Qwen3.5-9B Text Encoder (MOSS-Image)',
+    repoId: 'Comfy-Org/MOSS-Image',
+    files: [
+      {
+        name: 'text_encoders/qwen3.5_9b_int8_convrot.safetensors',
+        size: 9_748_121_532,
+      },
+    ],
+    feature: 'training',
+    componentType: 'qwen',
+    sharedId: 'moss-image-te',
+    description: 'Qwen3.5-9B text encoder for MOSS-Image',
+    variants: [
+      {
+        id: 'int8',
+        label: 'int8 ConvRot',
+        description: 'Half the size, near-identical outputs — fits 16 GB cards',
+        files: [
+          {
+            name: 'text_encoders/qwen3.5_9b_int8_convrot.safetensors',
+            size: 9_748_121_532,
+          },
+        ],
+      },
+      {
+        id: 'bf16',
+        label: 'bf16',
+        description: 'Full precision — needs ~16 GB VRAM to cache captions',
+        files: [
+          {
+            name: 'text_encoders/qwen3.5_9b_bf16.safetensors',
+            size: 19_306_312_328,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    // FLUX.2's encoder with the small decoder MOSS-Image ships with: same
+    // latents as the full FLUX.2 VAE, fewer spots in decoded previews.
+    // sd-scripts' loader detects the narrower decoder itself.
+    id: 'shared-moss-image-vae',
+    name: 'FLUX.2 VAE, small decoder (MOSS-Image)',
+    repoId: 'Comfy-Org/MOSS-Image',
+    files: [{ name: 'vae/flux2-vae_small.safetensors', size: 249_521_340 }],
+    feature: 'training',
+    componentType: 'vae',
+    sharedId: 'moss-image-vae',
+    description: 'FLUX.2 VAE with the small decoder, for MOSS-Image (~238 MB)',
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -275,6 +333,7 @@ const SHARED_COMPONENTS: DownloadableModel[] = [
 const FLUX1_DEPS = ['t5-xxl', 'clip-l', 'flux-ae'];
 const FLUX2_DEPS = ['qwen3-8b', 'flux2-vae'];
 const ANIMA_DEPS = ['anima-qwen3', 'anima-vae'];
+const MOSS_IMAGE_DEPS = ['moss-image-te', 'moss-image-vae'];
 
 const TRAINING_CHECKPOINTS: DownloadableModel[] = [
   // --- Flux.2 family ---
@@ -615,6 +674,42 @@ const TRAINING_CHECKPOINTS: DownloadableModel[] = [
         size: 469_423_778,
       },
     ],
+  },
+
+  // --- MOSS-Image (Fizgig, sd-scripts) ---
+  // Apache-2.0, public. bf16 Base rather than the int8 file so each backend
+  // picks its own precision (Kohya's --convrot_int8 is bit-identical to the
+  // pre-quantised file).
+  {
+    id: 'dl-moss-image-base',
+    name: 'MOSS-Image Base DiT',
+    repoId: 'Comfy-Org/MOSS-Image',
+    files: [
+      {
+        name: 'diffusion_models/moss_image_base_bf16.safetensors',
+        size: 10_164_655_808,
+      },
+    ],
+    feature: 'training',
+    architecture: 'mossimage',
+    componentType: 'checkpoint',
+    dependencies: MOSS_IMAGE_DEPS,
+    description: 'MOSS-Image Base, the checkpoint to train on (~9.5 GB)',
+  },
+  {
+    id: 'dl-moss-image-sft',
+    name: 'MOSS-Image SFT (previews)',
+    repoId: 'Comfy-Org/MOSS-Image',
+    files: [
+      {
+        name: 'diffusion_models/moss_image_sft_int8_convrot.safetensors',
+        size: 5_413_698_958,
+      },
+    ],
+    feature: 'training',
+    architecture: 'mossimage',
+    componentType: 'preview_dit',
+    description: 'SFT checkpoint Fizgig renders previews on (~5 GB, int8)',
   },
 
   // Anima's official step-distillation LoRA, for Fizgig previews only.

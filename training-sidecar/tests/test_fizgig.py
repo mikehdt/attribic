@@ -843,3 +843,69 @@ class TestAnima:
         anima = generate_toml(provider, anima_request(tmp_path), tmp_path, "j2")
         assert "fizgig-cache" in anima
         assert krea != anima
+
+
+# --------------------------------------------------------------------------
+# MOSS-Image — SFT previews and the family option Fizgig's CLI doesn't default
+# --------------------------------------------------------------------------
+
+
+def moss_request(tmp_path: Path, hyperparameters: dict = None, **kwargs):
+    return make_request(
+        tmp_path, hyperparameters, base_model="moss-image", **kwargs
+    )
+
+
+class TestMossImage:
+    def test_family_and_clean_end_share(self, provider, tmp_path):
+        args = build_args(provider, moss_request(tmp_path), tmp_path)
+        assert "--family=moss_image" in args
+        assert "--family_option=lownoise_pct=60:7:30:15:2" in args
+
+    def test_krea2_sends_no_family_options(self, provider, tmp_path):
+        args = build_args(provider, make_request(tmp_path), tmp_path)
+        assert not any(a.startswith("--family_option") for a in args)
+
+    def test_previews_on_sft_when_set(self, provider, tmp_path):
+        request = moss_request(
+            tmp_path,
+            {"sample_steps": 30, "guidance_scale": 4},
+            sample_prompts=["a red bicycle"],
+        )
+        request.hyperparameters["model_paths"]["preview_dit"] = str(
+            tmp_path / "sft.safetensors"
+        )
+        args = build_args(provider, request, tmp_path)
+        assert f"--preview_checkpoint={tmp_path / 'sft.safetensors'}" in args
+        assert "--sample_steps=30" in args
+        assert "--sample_cfg_scale=4" in args
+        assert any(a.startswith("--sample_negative=worst quality") for a in args)
+
+    def test_previews_on_base_without_sft(self, provider, tmp_path):
+        request = moss_request(tmp_path, sample_prompts=["a red bicycle"])
+        touch_model_paths(request)
+        assert provider.validate_request(request) == []
+        args = build_args(provider, request, tmp_path)
+        assert not any(a.startswith("--preview_checkpoint") for a in args)
+
+    @pytest.mark.parametrize("quant", ["auto", "int8", "nf4"])
+    def test_int8_resident_fits_small_card(
+        self, provider, tmp_path, monkeypatch, quant
+    ):
+        monkeypatch.setattr(fizgig_module, "_gpu_total_vram_gb", lambda: 16.0)
+        request = moss_request(
+            tmp_path, {"transformer_quantization": quant, "blocks_to_swap": 0}
+        )
+        touch_model_paths(request)
+        assert provider.validate_request(request) == []
+
+    def test_bf16_resident_rejected_on_small_card(
+        self, provider, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(fizgig_module, "_gpu_total_vram_gb", lambda: 16.0)
+        request = moss_request(
+            tmp_path, {"transformer_quantization": "none", "blocks_to_swap": 0}
+        )
+        touch_model_paths(request)
+        errors = provider.validate_request(request)
+        assert any("16 GB card" in e for e in errors)

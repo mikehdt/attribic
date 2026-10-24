@@ -34,6 +34,7 @@ type PerformanceSectionProps = {
   nativeResolution: string;
   viewMode: TrainingViewMode;
   provider: TrainingProvider;
+  modelId: string;
   mixedPrecision: 'bf16' | 'fp16';
   transformerQuantization: 'auto' | 'none' | 'float8' | 'int8' | 'nf4';
   textEncoderQuantization: 'none' | 'float8';
@@ -65,8 +66,8 @@ const PRECISION_ITEMS: DropdownItem<string>[] = [
 ];
 
 // Text-encoder quantisation only — the transformer picker takes its
-// provider-filtered options from `getQuantizationOptions`, which also owns
-// the fizgig-only int8/NF4 values.
+// provider- and model-filtered options from `getQuantizationOptions`, which
+// also owns the int8/NF4 values.
 const QUANTIZATION_ITEMS: DropdownItem<string>[] = [
   { value: 'none', label: 'None (full precision)' },
   { value: 'float8', label: 'float8 (lower VRAM)' },
@@ -98,6 +99,7 @@ const PerformanceSectionComponent = ({
   nativeResolution,
   viewMode,
   provider,
+  modelId,
   mixedPrecision,
   transformerQuantization,
   textEncoderQuantization,
@@ -254,7 +256,7 @@ const PerformanceSectionComponent = ({
                 onFieldChange={onFieldChange}
               />
               <Dropdown
-                items={getQuantizationOptions(provider)}
+                items={getQuantizationOptions(provider, modelId)}
                 selectedValue={transformerQuantization}
                 onChange={(val) =>
                   onFieldChange(
