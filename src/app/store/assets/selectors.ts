@@ -7,8 +7,7 @@ import { wrapSelector } from '../../utils/selector-perf';
 import { isArchiveSubfolder } from '../../utils/subfolder-utils';
 import type { RootState } from '../';
 import { TagSortDirection, TagSortType } from '../project';
-import type { CaptionMode } from '../project/types';
-import { isAssetDirty } from './helpers';
+import { isAssetDirty, isAssetTagless } from './helpers';
 import { ImageAsset, KeyedCountList, SortType, TagState } from './types';
 import { buildTagCountsCache, hasState } from './utils';
 
@@ -163,28 +162,6 @@ export const selectHasModifiedAssets = wrapSelector(
     },
   ),
 );
-
-const isAssetTagless = (
-  asset: ImageAsset,
-  captionMode: CaptionMode,
-): boolean => {
-  // "Persisted tags" = tags present on disk (not pending add/delete).
-  const hasNoPersistedTags = asset.tagList.every(
-    (tag) =>
-      hasState(asset.tagStatus[tag], TagState.TO_DELETE) ||
-      hasState(asset.tagStatus[tag], TagState.TO_ADD),
-  );
-  const hasNoCaption = !asset.captionText?.trim();
-
-  if (captionMode === 'caption') {
-    return hasNoCaption;
-  }
-  if (captionMode === 'hybrid') {
-    // Empty only when both sections are empty.
-    return hasNoPersistedTags && hasNoCaption;
-  }
-  return hasNoPersistedTags;
-};
 
 // Custom selector to check if any assets have no persisted tags (or no caption text)
 export const selectHasTaglessAssets = createSelector(

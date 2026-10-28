@@ -24,6 +24,7 @@ import { addToast } from '../toasts';
 import {
   forgetModelPaths,
   hydrateFromProject,
+  patchLoadedProject,
   reconcileDatasetFolders,
   resetToSuggestedDefaults,
   setAppModelDefaults,
@@ -433,10 +434,8 @@ export const renameProject =
         },
       );
 
-      // Mirror the rename into loadedProject if it's the one we have loaded.
-      const loaded = getState().trainingConfig.loadedProject;
-      if (loaded && loaded.id === meta.id) {
-        dispatch(stampSaved({ ...loaded, name: meta.name }));
+      if (getState().trainingConfig.loadedProject?.id === meta.id) {
+        dispatch(patchLoadedProject({ name: meta.name }));
       }
     } catch (error) {
       dispatch(
@@ -451,7 +450,11 @@ export const renameProject =
 // --- Set version label ---
 
 export const setVersionLabel =
-  (id: string, version: number, label: string | null): AppThunk =>
+  (
+    id: string,
+    version: number,
+    label: string | null,
+  ): AppThunk<Promise<TrainingProjectVersion | null>> =>
   async (dispatch, getState) => {
     try {
       const { version: updated } = await fetchJson<{
@@ -467,8 +470,9 @@ export const setVersionLabel =
 
       const loaded = getState().trainingConfig.loadedProject;
       if (loaded && loaded.id === id && loaded.version === version) {
-        dispatch(stampSaved({ ...loaded, versionLabel: updated.label }));
+        dispatch(patchLoadedProject({ versionLabel: updated.label }));
       }
+      return updated;
     } catch (error) {
       dispatch(
         addToast({
@@ -476,6 +480,7 @@ export const setVersionLabel =
           variant: 'error',
         }),
       );
+      return null;
     }
   };
 

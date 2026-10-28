@@ -110,14 +110,24 @@ const PopupContent = ({
   const [renameValue, setRenameValue] = useState('');
   const [labelEditVersion, setLabelEditVersion] = useState<number | null>(null);
   const [labelValue, setLabelValue] = useState('');
+  // The list is fetched once per open, so label edits are overlaid on it.
+  const [labelOverrides, setLabelOverrides] = useState<
+    Record<number, string | null>
+  >({});
 
-  const summary = useMemo(
-    () =>
-      loadedProject && isReady
-        ? (projects.find((p) => p.id === loadedProject.id) ?? null)
-        : null,
-    [projects, isReady, loadedProject],
-  );
+  const summary = useMemo(() => {
+    if (!loadedProject || !isReady) return null;
+    const project = projects.find((p) => p.id === loadedProject.id);
+    if (!project) return null;
+    return {
+      ...project,
+      versions: project.versions.map((v) =>
+        v.version in labelOverrides
+          ? { ...v, label: labelOverrides[v.version]! }
+          : v,
+      ),
+    };
+  }, [projects, isReady, loadedProject, labelOverrides]);
 
   const handleSwitchVersion = (version: number) => {
     if (!loadedProject) return;
@@ -148,7 +158,16 @@ const PopupContent = ({
   const commitLabelEdit = () => {
     if (!loadedProject || labelEditVersion === null) return;
     const next = labelValue.trim() || null;
-    void dispatch(setVersionLabel(loadedProject.id, labelEditVersion, next));
+    void dispatch(
+      setVersionLabel(loadedProject.id, labelEditVersion, next),
+    ).then((updated) => {
+      if (updated) {
+        setLabelOverrides((prev) => ({
+          ...prev,
+          [updated.version]: updated.label,
+        }));
+      }
+    });
     setLabelEditVersion(null);
   };
 

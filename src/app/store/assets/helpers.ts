@@ -70,6 +70,31 @@ export function isAssetDirty(
 }
 
 /**
+ * Whether an asset is empty on disk for the current mode. Judged on saved
+ * state, not pending edits, so freshly tagged/captioned assets stay in the
+ * Tagless scope for review until saved.
+ */
+export function isAssetTagless(
+  asset: ImageAsset,
+  captionMode: CaptionMode,
+): boolean {
+  const hasNoPersistedTags = asset.tagList.every(
+    (tag) =>
+      hasState(asset.tagStatus[tag], TagState.TO_DELETE) ||
+      hasState(asset.tagStatus[tag], TagState.TO_ADD),
+  );
+  const hasNoCaption = !asset.savedCaptionText?.trim();
+
+  if (captionMode === 'caption') {
+    return hasNoCaption;
+  }
+  if (captionMode === 'hybrid') {
+    return hasNoPersistedTags && hasNoCaption;
+  }
+  return hasNoPersistedTags;
+}
+
+/**
  * Get updated tags from an asset, filtering out tags marked for deletion
  * @param asset The image asset to process
  * @returns Array of tags that should be saved

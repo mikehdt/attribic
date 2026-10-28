@@ -869,6 +869,18 @@ const trainingConfigSlice = createSlice({
       state.baselineSnapshot = state.form;
     },
 
+    /** Metadata-only edits (rename, label) — leaves the baseline, so unsaved
+     * form edits stay dirty. */
+    patchLoadedProject: (
+      state,
+      action: PayloadAction<
+        Partial<Pick<LoadedProject, 'name' | 'versionLabel'>>
+      >,
+    ) => {
+      if (state.loadedProject)
+        Object.assign(state.loadedProject, action.payload);
+    },
+
     /** Drop the loaded-project pointer. Form is left untouched. */
     clearLoadedProject: (state) => {
       state.loadedProject = null;
@@ -907,6 +919,7 @@ export const {
   hydrateFromProject,
   hydrateFromRun,
   stampSaved,
+  patchLoadedProject,
 } = trainingConfigSlice.actions;
 
 export const trainingConfigReducer = trainingConfigSlice.reducer;

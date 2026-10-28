@@ -1,11 +1,5 @@
-import {
-  type ImageAsset,
-  SortDirection,
-  SortType,
-  TagState,
-} from '../store/assets';
-import { isAssetDirty } from '../store/assets/helpers';
-import { hasState } from '../store/assets/utils';
+import { type ImageAsset, SortDirection, SortType } from '../store/assets';
+import { isAssetDirty, isAssetTagless } from '../store/assets/helpers';
 import {
   ArchiveViewMode,
   ClassFilterMode,
@@ -122,23 +116,11 @@ export const applyVisibilityFilters = ({
 
     // --- Scope filters (ANDed with everything) ---
 
-    // Scope: tagless/uncaptioned — only assets with no persisted tags (or empty caption)
-    if (visibility.scopeTagless) {
-      const hasCaption = !!img.captionText?.trim();
-      const hasPersistedTags = img.tagList.some(
-        (tag) =>
-          !hasState(img.tagStatus[tag], TagState.TO_DELETE) &&
-          !hasState(img.tagStatus[tag], TagState.TO_ADD),
-      );
-
-      if (captionMode === 'caption') {
-        if (hasCaption) return false;
-      } else if (captionMode === 'hybrid') {
-        // Empty only when neither the tag block nor the caption has content.
-        if (hasPersistedTags || hasCaption) return false;
-      } else {
-        if (hasPersistedTags) return false;
-      }
+    if (
+      visibility.scopeTagless &&
+      !isAssetTagless(img, captionMode ?? 'tags')
+    ) {
+      return false;
     }
 
     // Scope: selected only
