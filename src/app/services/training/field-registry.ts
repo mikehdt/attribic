@@ -276,6 +276,7 @@ export const FIELD_REGISTRY = defineFields({
     tier: 'simple',
     group: 'learning',
     defaultKey: 'batchSize',
+    capability: 'batching',
   },
   mixedPrecision: {
     tier: 'simple',

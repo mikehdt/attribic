@@ -48,6 +48,7 @@ export type ProviderCapability =
   | 'firstStepSample' // sampleFirstStep
   | 'sampleGuidance' // guidanceScale
   | 'stepsPacing'
+  | 'batching' // batchSize
   | 'timestepType'
   | 'networkDropout'; // steps duration mode + step-cadence save/sample units
 
@@ -71,6 +72,7 @@ const SD_SCRIPTS_FAMILY: readonly ProviderCapability[] = [
   'datasetShapePreview',
   'sampleGuidance',
   'stepsPacing',
+  'batching',
   'timestepType',
   'networkDropout',
 ];
@@ -113,6 +115,7 @@ const CAPABILITY_SET: Record<ProviderCapability, true> = {
   firstStepSample: true,
   sampleGuidance: true,
   stepsPacing: true,
+  batching: true,
   timestepType: true,
   networkDropout: true,
 };
@@ -153,7 +156,8 @@ const PROVIDER_CAPABILITIES: Record<
   // (the sidecar rejects steps-mode requests at launch as the backstop).
   // timestepType / networkDropout likewise: families/train.py has no
   // --timestep_sampling or --network_dropout (each family brings its own
-  // timestep schedule).
+  // timestep schedule). No batching either: train.py raises on any dataset
+  // batch_size but 1 — gradient accumulation is its larger-batch route.
   fizgig: new Set([
     'lrSchedulerControls',
     'lrWarmupAnySchedule',
@@ -206,6 +210,7 @@ const PROVIDER_CAPABILITIES: Record<
     // Steps-native: the provider converts epoch-mode durations/cadences to
     // steps, so both units are offered.
     'stepsPacing',
+    'batching',
     'timestepType',
     'networkDropout',
   ]),

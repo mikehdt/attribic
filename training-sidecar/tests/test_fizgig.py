@@ -87,16 +87,14 @@ def build_args(provider, request, tmp_path: Path) -> list[str]:
 
 class TestGenerateConfig:
     def test_toml_shape(self, provider, tmp_path):
-        request = make_request(
-            tmp_path, {"resolution": [768, 1024], "batch_size": 2}
-        )
+        request = make_request(tmp_path, {"resolution": [768, 1024]})
         toml = generate_toml(provider, request, tmp_path)
 
         assert "[general]" in toml
         assert 'caption_extension = ".txt"' in toml
         # Only the max of a multi-value resolution list is written.
         assert "resolution = 1024" in toml
-        assert "batch_size = 2" in toml
+        assert "batch_size = 1" in toml
         assert "enable_bucket = true" in toml
         assert "[[datasets]]" in toml
         assert "num_repeats = 5" in toml
@@ -676,6 +674,12 @@ class TestValidateRequest:
         touch_model_paths(request)
         errors = provider.validate_request(request)
         assert sum("epochs mode" in e for e in errors) == 2
+
+    def test_batch_above_one_rejected(self, provider, tmp_path):
+        request = make_request(tmp_path, {"batch_size": 2})
+        touch_model_paths(request)
+        errors = provider.validate_request(request)
+        assert any("one image at a time" in e for e in errors)
 
     def test_unsupported_optimizer_rejected(self, provider, tmp_path):
         request = make_request(tmp_path, {"optimizer": "adafactor"})

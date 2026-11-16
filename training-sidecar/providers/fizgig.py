@@ -546,6 +546,13 @@ class FizgigProvider(SdScriptsProvider):
                 "epochs mode"
             )
 
+        # train.py raises on any dataset batch_size but 1 (one image a step).
+        if int(hp.get("batch_size", 1) or 1) != 1:
+            errors.append(
+                "Fizgig trains one image at a time — set batch size to 1 and "
+                "use gradient accumulation for a larger effective batch"
+            )
+
         network_type = str(hp.get("network_type", "lora") or "lora").lower()
         if network_type not in ("lora", "lokr"):
             errors.append(
@@ -663,7 +670,7 @@ class FizgigProvider(SdScriptsProvider):
             lines.append(f"resolution = [{native[0]}, {native[1]}]")
         else:
             lines.append(f"resolution = {max_res}")
-        lines.append(f"batch_size = {int(hp.get('batch_size', 1))}")
+        lines.append("batch_size = 1")
         lines.append(f"enable_bucket = {_toml_bool(enable_bucket)}")
         if enable_bucket:
             bucket_no_upscale = bool(hp.get("bucket_no_upscale", False))

@@ -360,11 +360,13 @@ const trainingConfigSlice = createSlice({
 
       // The preserved save/sample cadence modes may be steps-based while the
       // model switch lands on an epoch-only provider.
-      state.form = coerceDurationPacing({
-        ...defaultsToFormState(defaults, modelId),
-        selectedProvider: nextProvider,
-        ...preserved,
-      });
+      state.form = coerceBatching(
+        coerceDurationPacing({
+          ...defaultsToFormState(defaults, modelId),
+          selectedProvider: nextProvider,
+          ...preserved,
+        }),
+      );
       fillEmptyModelPaths(state.form, state.appModelDefaults[modelId]);
     },
 
@@ -422,6 +424,7 @@ const trainingConfigSlice = createSlice({
           }
         }
       }
+      state.form.batchSize = coerceBatching(state.form).batchSize;
     },
 
     setModelPath: (
@@ -829,8 +832,10 @@ const trainingConfigSlice = createSlice({
         ...incoming,
       };
       const form = normalizeDatasets(
-        coerceDurationPacing(
-          coerceQuantization(coerceScheduler(coerceProvider(merged))),
+        coerceBatching(
+          coerceDurationPacing(
+            coerceQuantization(coerceScheduler(coerceProvider(merged))),
+          ),
         ),
       );
       state.form = form;
@@ -852,8 +857,10 @@ const trainingConfigSlice = createSlice({
         ...incoming,
       };
       state.form = normalizeDatasets(
-        coerceDurationPacing(
-          coerceQuantization(coerceScheduler(coerceProvider(merged))),
+        coerceBatching(
+          coerceDurationPacing(
+            coerceQuantization(coerceScheduler(coerceProvider(merged))),
+          ),
         ),
       );
       state.loadedProject = null;
@@ -1212,6 +1219,21 @@ function coerceDurationPacing(form: FormState): FormState {
   const next = { ...form };
   coerceDurationPacingInPlace(next);
   return next;
+}
+
+/**
+ * Pin batch size to 1 on a backend with no batching (fizgig). The field is
+ * hidden there, so a carried-over or saved value would otherwise reach the
+ * sidecar unseen and be rejected at launch.
+ */
+function coerceBatching(form: FormState): FormState {
+  if (
+    hasCapability(form.selectedProvider, 'batching') ||
+    form.batchSize === 1
+  ) {
+    return form;
+  }
+  return { ...form, batchSize: 1 };
 }
 
 /**

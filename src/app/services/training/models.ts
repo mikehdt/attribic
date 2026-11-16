@@ -109,9 +109,7 @@ export type ModelDefinition = {
    * Kohya has no flag for it, Fizgig does). A backend with no entry uses
    * `hiddenFields`.
    */
-  providerHiddenFields?: Partial<
-    Record<TrainingProvider, TrainingFieldName[]>
-  >;
+  providerHiddenFields?: Partial<Record<TrainingProvider, TrainingFieldName[]>>;
   /**
    * Per-backend replacements for the transformer-quantisation choices, where
    * a backend's flags differ by model (Kohya: fp8 for Flux, ConvRot int8 and
@@ -1263,10 +1261,13 @@ export const MODEL_DEFINITIONS: ModelDefinition[] = [
     providerDefaults: {
       // Auto plans bf16 on a 16 GB card (~9 GB peak), the base Fizgig also
       // compiles for speed on longer runs. Sampling follows Fizgig's own
-      // Anima preview defaults (20 steps, CFG 4.5).
+      // Anima preview defaults (20 steps, CFG 4.5). Fizgig only trains batch
+      // 1, so accumulation stands in for the batch of 2 the run is tuned for.
       fizgig: {
         transformerQuantization: 'auto',
         blocksToSwap: 0,
+        batchSize: 1,
+        gradientAccumulationSteps: 2,
         sampleSteps: 20,
         guidanceScale: 4.5,
       },
