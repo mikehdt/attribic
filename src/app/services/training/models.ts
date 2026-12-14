@@ -227,6 +227,10 @@ export type TrainingDefaults = {
   optimizerArgs: string;
   /** Kohya (anima) + musubi: transformer blocks to offload to CPU. 0 = disabled. */
   blocksToSwap: number;
+  /** Fizgig (Krea 2): stream swapped blocks host -> device only, never back. */
+  sendOnlySwap: boolean;
+  /** Fizgig (Krea 2): keep swapped blocks in page-locked RAM. */
+  pinSwapMemory: boolean;
   /** ai-toolkit-only: LoKr decomposition factor. -1 = auto-detect largest. */
   lokrFactor: number;
   /** ai-toolkit-only: bias training toward content vs style. */
@@ -326,6 +330,8 @@ const BASE_DEFAULTS: TrainingDefaults = {
   networkArgs: '',
   optimizerArgs: '',
   blocksToSwap: 0,
+  sendOnlySwap: false,
+  pinSwapMemory: false,
   lokrFactor: -1,
   contentOrStyle: 'balanced',
   diffOutputPreservation: false,
@@ -1283,7 +1289,12 @@ export const MODEL_DEFINITIONS: ModelDefinition[] = [
     providerHiddenFields: {
       // Fizgig has Auto/bf16/int8/NF4 bases for Anima, but no block swap in
       // its Anima driver (and at ~9 GB peak in bf16 it never needs one).
-      fizgig: [...ANIMA_HIDDEN_FIELDS, 'blocksToSwap'],
+      fizgig: [
+        ...ANIMA_HIDDEN_FIELDS,
+        'blocksToSwap',
+        'sendOnlySwap',
+        'pinSwapMemory',
+      ],
     },
     defaults: {
       ...BASE_DEFAULTS,
@@ -1389,6 +1400,9 @@ export const MODEL_DEFINITIONS: ModelDefinition[] = [
       // 0.95, no shift) on Kohya; Fizgig brings its own schedule.
       'timestepType',
       'discreteFlowShift',
+      // Fizgig's swap speed-ups are Krea 2 driver only.
+      'sendOnlySwap',
+      'pinSwapMemory',
     ],
     defaults: {
       ...BASE_DEFAULTS,

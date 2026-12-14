@@ -190,6 +190,10 @@ export type TrainingFormValues = {
   optimizerArgs: string;
   /** Kohya-only (anima). Transformer blocks offloaded to CPU. 0 = disabled. */
   blocksToSwap: number;
+  /** Fizgig (Krea 2). Faster (send-only) block swap. */
+  sendOnlySwap: boolean;
+  /** Fizgig (Krea 2). Keep swapped blocks in pinned RAM. */
+  pinSwapMemory: boolean;
   /** ai-toolkit-only. LoKr factor; only meaningful when networkType is lokr. */
   lokrFactor: number;
   /** ai-toolkit-only. Bias training toward content vs style. */

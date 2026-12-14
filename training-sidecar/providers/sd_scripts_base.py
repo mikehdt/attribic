@@ -779,7 +779,13 @@ class SdScriptsProvider(TrainingProvider):
         mixed_precision = request.hyperparameters.get("mixed_precision", "bf16")
 
         run.process = await self._spawn_accelerate(
-            python_exe, script, cli_args, cwd, mixed_precision, gpu_id
+            python_exe,
+            script,
+            cli_args,
+            cwd,
+            mixed_precision,
+            gpu_id,
+            extra_env=self._train_env(request),
         )
 
         yield JobProgress(job_id=job_id, status=JobStatus.PREPARING)
@@ -791,9 +797,17 @@ class SdScriptsProvider(TrainingProvider):
         ):
             yield progress
 
-    def _subprocess_env(self, gpu_id: int) -> dict:
+    def _train_env(self, request: StartJobRequest) -> dict[str, str]:
+        """Per-request environment for the training process only (not the
+        caching pre-phases) — for backend settings that have no CLI flag."""
+        return {}
+
+    def _subprocess_env(
+        self, gpu_id: int, extra_env: Optional[dict[str, str]] = None
+    ) -> dict:
         return {
             **os.environ,
+            **(extra_env or {}),
             "PYTHONUNBUFFERED": "1",
             # sd-scripts prints Japanese log strings. When stdout/stderr are
             # pipes (as here), Windows Python defaults to cp1252 and crashes
@@ -812,6 +826,7 @@ class SdScriptsProvider(TrainingProvider):
         cwd: str,
         mixed_precision: str,
         gpu_id: int,
+        extra_env: Optional[dict[str, str]] = None,
     ) -> asyncio.subprocess.Process:
         """Launch `script` under accelerate with explicit single-GPU flags.
 
@@ -834,7 +849,7 @@ class SdScriptsProvider(TrainingProvider):
             cwd=cwd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env=self._subprocess_env(gpu_id),
+            env=self._subprocess_env(gpu_id, extra_env),
         )
 
     # --- Sample discovery ---

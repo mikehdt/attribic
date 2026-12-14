@@ -27,6 +27,7 @@ export type ProviderCapability =
   | 'nativeResolution'
   | 'gradientCheckpointingToggle'
   | 'blockSwap' // blocksToSwap
+  | 'blockSwapSpeedups' // sendOnlySwap, pinSwapMemory
   | 'saveFormat'
   | 'verticalFlip'
   | 'finalSaveExempt'
@@ -94,6 +95,7 @@ const CAPABILITY_SET: Record<ProviderCapability, true> = {
   nativeResolution: true,
   gradientCheckpointingToggle: true,
   blockSwap: true,
+  blockSwapSpeedups: true,
   saveFormat: true,
   verticalFlip: true,
   finalSaveExempt: true,
@@ -167,6 +169,8 @@ const PROVIDER_CAPABILITIES: Record<
     'finalSaveExempt',
     'datasetShapePreview',
     'blockSwap',
+    // Krea 2 driver only — other fizgig models hide the fields per-model.
+    'blockSwapSpeedups',
     'quantization',
     'networkTypeSelect',
     'lokr',

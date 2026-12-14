@@ -246,6 +246,8 @@ export function buildSidecarStartRequest(config: TrainingStartBody): {
     network_args: config.networkArgs,
     optimizer_args: config.optimizerArgs,
     blocks_to_swap: config.blocksToSwap,
+    send_only_swap: config.sendOnlySwap,
+    pin_swap_memory: config.pinSwapMemory,
     // ai-toolkit-only expert extras.
     lokr_factor: config.lokrFactor,
     content_or_style: config.contentOrStyle,

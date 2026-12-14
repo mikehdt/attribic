@@ -101,6 +101,8 @@ export function defaultsToFormState(
     networkArgs: defaults.networkArgs,
     optimizerArgs: defaults.optimizerArgs,
     blocksToSwap: defaults.blocksToSwap,
+    sendOnlySwap: defaults.sendOnlySwap,
+    pinSwapMemory: defaults.pinSwapMemory,
     lokrFactor: defaults.lokrFactor,
     contentOrStyle: defaults.contentOrStyle,
     diffOutputPreservation: defaults.diffOutputPreservation,

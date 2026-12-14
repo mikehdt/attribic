@@ -130,6 +130,9 @@ SUPPORTED_MODELS = [
         # swap (torch.compile refuses under swap), so 0 is the interesting
         # default on 16 GB.
         "max_blocks_to_swap": 26,
+        # Faster (send-only) block swap and pinned-RAM swap live in Fizgig's
+        # Krea 2 driver only.
+        "swap_speedups": True,
         # int8 needs ~19 GB at 1 MP (the family's train_memory), bf16 more.
         "small_card_resident": ("auto", "nf4"),
         "preview": {"speed_lora_required": True},
@@ -893,6 +896,10 @@ class FizgigProvider(SdScriptsProvider):
             args.append(f"--blocks_to_swap={blocks_to_swap}")
         elif precision == "auto":
             args.append("--blocks_to_swap=-1")
+        # Krea 2 driver only; the trainer stands it down itself (with a log
+        # line) under NF4, fine-tunes, or fewer than 4 swapped blocks.
+        if hp.get("send_only_swap") and model_def.get("swap_speedups"):
+            args.append("--send_only_swap")
 
         scheduler = str(hp.get("scheduler", "constant"))
         args.append(f"--lr_scheduler={scheduler}")
@@ -1025,6 +1032,17 @@ class FizgigProvider(SdScriptsProvider):
         cli_args = self._build_cli_args(request, config_path, config_dir)
         return python_exe, script, cli_args, str(self._scripts_path)
 
+    def _train_env(self, request: StartJobRequest) -> dict[str, str]:
+        # Always explicit: unset, the trainer falls back to the Fizgig GUI's
+        # own prefs.json tick, so a setting made there would silently apply.
+        model_def = _find_model(request.base_model)
+        pin = bool(
+            request.hyperparameters.get("pin_swap_memory")
+            and model_def
+            and model_def.get("swap_speedups")
+        )
+        return {"FIZGIG_PIN_SWAP": "1" if pin else "0"}
+
     async def _spawn_accelerate(
         self,
         python_exe: str,
@@ -1033,6 +1051,7 @@ class FizgigProvider(SdScriptsProvider):
         cwd: str,
         mixed_precision: str,
         gpu_id: int,
+        extra_env: Optional[dict[str, str]] = None,
     ) -> asyncio.subprocess.Process:
         """Fizgig scripts are plain python — no accelerate in its venv, and
         the trainer manages device placement itself (bf16 throughout, so
@@ -1045,7 +1064,7 @@ class FizgigProvider(SdScriptsProvider):
             cwd=cwd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env=self._subprocess_env(gpu_id),
+            env=self._subprocess_env(gpu_id, extra_env),
         )
 
     def get_supported_models(self) -> list[dict]:

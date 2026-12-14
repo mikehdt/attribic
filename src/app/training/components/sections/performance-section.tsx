@@ -47,6 +47,8 @@ type PerformanceSectionProps = {
   bucketResoSteps: number;
   bucketNoUpscale: boolean;
   blocksToSwap: number;
+  sendOnlySwap: boolean;
+  pinSwapMemory: boolean;
   lowVram: boolean;
   layerOffloadPercent: number;
   hasChanges: boolean;
@@ -112,6 +114,8 @@ const PerformanceSectionComponent = ({
   bucketResoSteps,
   bucketNoUpscale,
   blocksToSwap,
+  sendOnlySwap,
+  pinSwapMemory,
   lowVram,
   layerOffloadPercent,
   hasChanges,
@@ -148,6 +152,8 @@ const PerformanceSectionComponent = ({
     visibleFields.has('bucketResoSteps') ||
     visibleFields.has('bucketNoUpscale') ||
     visibleFields.has('blocksToSwap') ||
+    visibleFields.has('sendOnlySwap') ||
+    visibleFields.has('pinSwapMemory') ||
     visibleFields.has('layerOffloadPercent') ||
     visibleFields.has('lowVram');
 
@@ -157,6 +163,10 @@ const PerformanceSectionComponent = ({
   // sidecar's Kohya provider, which drops bucketing entirely when it's set).
   // Validate here so a typo surfaces in the form rather than failing the job.
   const isSimple = viewMode === 'simple';
+  // NF4 never swaps; under Auto, 0 hands the swap count to the planner.
+  const nothingSwapped =
+    transformerQuantization === 'nf4' ||
+    (blocksToSwap === 0 && transformerQuantization !== 'auto');
   const nativeActive = nativeResolution.trim().length > 0;
   const { value: native, error: nativeError } =
     parseNativeResolution(nativeResolution);
@@ -608,6 +618,46 @@ const PerformanceSectionComponent = ({
               </span>
             </div>
           )}
+
+          {visibleFields.has('sendOnlySwap') && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                isSelected={sendOnlySwap}
+                onChange={() => onFieldChange('sendOnlySwap', !sendOnlySwap)}
+                label="Faster Block Swap"
+                size="sm"
+              />
+              <span className="text-xs text-slate-400">
+                Copies swapped blocks to the GPU without copying them back
+              </span>
+            </div>
+          )}
+
+          {visibleFields.has('pinSwapMemory') && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                isSelected={pinSwapMemory}
+                onChange={() => onFieldChange('pinSwapMemory', !pinSwapMemory)}
+                label="Pinned RAM for Swap"
+                size="sm"
+              />
+              <span className="text-xs text-slate-400">
+                Faster copies on big-RAM machines; slower on some
+              </span>
+            </div>
+          )}
+
+          {nothingSwapped &&
+            (visibleFields.has('sendOnlySwap') ||
+              visibleFields.has('pinSwapMemory')) &&
+            (sendOnlySwap || pinSwapMemory) && (
+              <p className="col-span-2 text-sm text-amber-500">
+                The block swap speed-ups have no effect here:{' '}
+                {transformerQuantization === 'nf4'
+                  ? 'NF4 never swaps blocks.'
+                  : 'no blocks are swapped.'}
+              </p>
+            )}
 
           {visibleFields.has('clearCaches') && (
             <div className="col-span-2 flex items-center gap-2">

@@ -266,6 +266,38 @@ class TestBuildCliArgs:
         assert "--blocks_to_swap=10" in build_args(provider, request, tmp_path)
 
 
+class TestSwapSpeedups:
+    def test_send_only_flag(self, provider, tmp_path):
+        on = make_request(tmp_path, {"blocks_to_swap": 16, "send_only_swap": True})
+        off = make_request(tmp_path, {"blocks_to_swap": 16})
+        assert "--send_only_swap" in build_args(provider, on, tmp_path)
+        assert "--send_only_swap" not in build_args(provider, off, tmp_path)
+
+    def test_send_only_krea2_only(self, provider, tmp_path):
+        request = make_request(
+            tmp_path, {"send_only_swap": True}, base_model="moss-image"
+        )
+        request.hyperparameters["model_paths"]["preview_dit"] = ""
+        assert "--send_only_swap" not in build_args(provider, request, tmp_path)
+
+    def test_pin_env_always_explicit(self, provider, tmp_path):
+        # Unset would let Fizgig's GUI prefs.json decide.
+        assert provider._train_env(make_request(tmp_path)) == {
+            "FIZGIG_PIN_SWAP": "0"
+        }
+        on = make_request(tmp_path, {"pin_swap_memory": True})
+        assert provider._train_env(on) == {"FIZGIG_PIN_SWAP": "1"}
+        moss = make_request(
+            tmp_path, {"pin_swap_memory": True}, base_model="moss-image"
+        )
+        assert provider._train_env(moss) == {"FIZGIG_PIN_SWAP": "0"}
+
+    def test_env_overrides_inherited(self, provider, monkeypatch):
+        monkeypatch.setenv("FIZGIG_PIN_SWAP", "1")
+        env = provider._subprocess_env(0, {"FIZGIG_PIN_SWAP": "0"})
+        assert env["FIZGIG_PIN_SWAP"] == "0"
+
+
 # --------------------------------------------------------------------------
 # Sample args
 # --------------------------------------------------------------------------

@@ -372,6 +372,18 @@ export const FIELD_REGISTRY = defineFields({
     defaultKey: 'blocksToSwap',
     capability: 'blockSwap',
   },
+  sendOnlySwap: {
+    tier: 'expert',
+    group: 'performance',
+    defaultKey: 'sendOnlySwap',
+    capability: 'blockSwapSpeedups',
+  },
+  pinSwapMemory: {
+    tier: 'expert',
+    group: 'performance',
+    defaultKey: 'pinSwapMemory',
+    capability: 'blockSwapSpeedups',
+  },
   lowVram: {
     tier: 'expert',
     group: 'performance',
